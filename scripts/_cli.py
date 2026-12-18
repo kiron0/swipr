@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 import stat
+import tempfile
 import time
 
 import _audit as audit
@@ -93,6 +94,9 @@ def parser():
     p = commands.add_parser("help", help="Show command help without scanning")
     p.add_argument("topic", nargs="*")
     p.set_defaults(route="help")
+    p = commands.add_parser("demo", help="Try an audit on disposable sample files, not your folders")
+    p.set_defaults(route="demo", output=None)
+    p.add_argument("--json", action="store_true", help="Print a path-free JSON demo result")
     p = leaf(commands, "start", "start", "Scan and analyze the current user profile, then present review choices")
     p.add_argument("--goal", choices=tuple(guide.GOALS), default="full")
     p.add_argument("--guide", action="store_true", help="Only suggest a workflow; do not scan")
@@ -217,8 +221,43 @@ def scoped(args, allow_default=False):
     return request
 
 
+def demo_result():
+    fixture = {
+        "Downloads": {"sample-video.bin": 256 * 1024, "sample-export.bin": 128 * 1024},
+        "Build output": {"sample-build.bin": 96 * 1024},
+        "Notes": {"sample-notes.bin": 16 * 1024},
+    }
+    with tempfile.TemporaryDirectory(prefix="swipr-demo-") as temporary:
+        root = Path(temporary).resolve()
+        for folder, files in fixture.items():
+            (root / folder).mkdir()
+            for filename, size in files.items():
+                (root / folder / filename).write_bytes(bytes(size))
+        inventory = core.scan({"roots": [str(root)], "max_entries": 32, "max_depth": 2, "max_seconds": 10})
+        buckets = {str(root / folder): folder for folder in fixture}
+        rows = [{"folder": buckets[row["path"]], "files": row["files"], "logical_bytes": row["logical_bytes"]}
+                for row in audit.directory_totals(inventory) if row["path"] in buckets]
+        return {"sample_only": True, "coverage_complete": inventory["complete"],
+                "files_found": len(inventory["entries"]), "directories": rows,
+                "execution_authorized": False, "user_files_scanned": False}
+
+
+def render_demo(result):
+    coverage = "complete" if result["coverage_complete"] else "partial"
+    lines = ["# Swipr demo", "", "Sample files only. No user folders were scanned.",
+             f"Coverage: {coverage}; {result['files_found']} sample files found.", "",
+             "| Sample folder | Files | Logical size |", "|---|---:|---:|"]
+    for row in result["directories"]:
+        lines.append(f"| {row['folder']} | {row['files']} | {row['logical_bytes'] // 1024} KiB |")
+    lines.extend(["", "No cleanup plan was created. Size alone does not make a file safe to delete.",
+                  'Next: scan quick --root "/path/to/a/folder" for a read-only audit of a folder you choose.'])
+    return "\n".join(lines)
+
+
 def dispatch(args):
     route, action = args.route, getattr(args, "action", None)
+    if route == "demo":
+        return demo_result()
     if route == "start":
         if args.guide:
             return guide.start(args.goal, args.root)
@@ -427,6 +466,8 @@ def main(argv=None):
             display = json.dumps({"ok": True, "result": summary}, allow_nan=False)
         elif args.json:
             display = encoded
+        elif args.route == "demo":
+            display = render_demo(result)
         elif args.route == "start" and args.guide:
             display = guide.render_start(result)
         elif 'review_prompt' in result:

@@ -20,6 +20,7 @@ For exact terminal commands, run the adapter from a cloned repository:
 
 ```sh
 python scripts/swipr.py --help
+python scripts/swipr.py demo
 python scripts/swipr.py doctor
 python scripts/swipr.py scan quick --root "/path/to/folder" --output audit.json
 ```
@@ -34,6 +35,7 @@ There is no separate `swipr` executable or npm package to install.
 | Command | Subcommands | Purpose |
 |---|---|---|
 | `help` | Any command path | Show help without scanning |
+| `demo` | `--json` | Run the audit on disposable sample files; never scan user folders |
 | `start` | `--goal full/quick/developer/emergency/health/large/duplicates`, `--guide` | One-pass scan and review choices; `--guide` only explains |
 | `doctor` | — | Check capabilities, disk space and tools |
 | `scan` | `full`, `quick`, `deep`, `developer`, `emergency`, `targeted`, `health`, `safe-cleanup`, `custom` | Scoped read-only audit |

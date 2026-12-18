@@ -20,6 +20,24 @@ Swipr is a skill for AI agents with local filesystem access. It finds large file
 
 An audit does not delete anything. Swipr can propose specific files for cleanup, but it won’t remove them unless you review and approve the exact plan. Source code, dependencies, credentials, backups, system state, and unknown files are protected from automatic cleanup.
 
+## Try it on sample files
+
+From a clone of this repository, run:
+
+```sh
+python scripts/swipr.py demo
+```
+
+Swipr runs its real audit on four temporary sample files. The report ranks three
+sample folders by size. It never scans your own folders or prepares a removal plan.
+
+```text
+Sample folder   Files  Logical size
+Downloads          2       384 KiB
+Build output       1        96 KiB
+Notes              1        16 KiB
+```
+
 ## Install
 
 For agents that use the Skills CLI:
@@ -39,7 +57,7 @@ For Claude Code:
 
 Update with `/plugin marketplace update swipr`. Claude Code 2.1.275 or later also supports `/plugin install swipr --marketplace kiron0/swipr` in one step. If another plugin uses the same name, invoke Swipr with `/swipr:swipr start`.
 
-## Try it
+## Audit your own files
 
 | Where | Start an audit |
 | :--- | :--- |

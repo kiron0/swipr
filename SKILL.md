@@ -18,6 +18,7 @@ Audit storage. Explain findings. Review every change.
 | --- | --- |
 | General disk cleanup or “free up space” | `start` for the bounded current-user audit and review |
 | Learn what would run without scanning | `start --guide` or `help` |
+| Try a real scan using only generated sample files | `demo` |
 | Check one folder | `scan quick --root PATH` |
 | Find large files without approving cleanup | `find large --root PATH` |
 | Inspect already recorded evidence | `explain --input AUDIT_JSON --candidate ID` |
@@ -27,7 +28,7 @@ Use `--summary-json` on targeted scans or find commands when an agent only needs
 
 ## Run the selected command
 
-For `start`, `help`, `doctor`, `scan`, `find`, `explain`, `inspect`, `plan`, `clean`, `verify`,
+For `start`, `demo`, `help`, `doctor`, `scan`, `find`, `explain`, `inspect`, `plan`, `clean`, `verify`,
 `report`, `history`, `profile`, or `catalog`, read [COMMANDS.md](COMMANDS.md).
 Run the documented command using the installed `scripts/swipr.py` adapter and an
 argument array. It delegates to the same guarded helpers below. Never construct
@@ -47,6 +48,8 @@ other user profiles, network/cloud folders and protected metadata need their own
 scope review. If the default local profile is unavailable or excluded, ask one
 scope question. `start --guide` and `help` only explain; they never scan.
 Other scan/find modes still require roots or an explicit scope policy.
+Run `demo` only when the user wants to try sample data. It creates and discards
+its own temporary fixtures; it never scans existing user folders or prepares removal.
 
 Use a unique private temporary result file for the requested workflow so analysis
 and planning reuse the same inventory. Such session artifacts are part of the

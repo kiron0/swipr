@@ -44,6 +44,27 @@ class Commands(Fixture):
         self.assertIn(core.VERSION, self.call("--version").stdout)
         self.assertEqual(before, set(self.base.rglob("*")))
 
+    def test_demo_scans_only_fixtures_and_cleans_up(self):
+        temporary_parent = self.base / "demo-temp"
+        temporary_parent.mkdir()
+        marker = self.root / "user-file-keep.txt"
+        marker.write_text("do not touch", encoding="utf-8")
+        with patch.dict(os.environ, {key: str(temporary_parent) for key in ("TMP", "TEMP", "TMPDIR")}):
+            demo = self.data("demo")
+            readable = self.call("demo").stdout
+        self.assertEqual(demo["files_found"], 4)
+        self.assertTrue(demo["sample_only"])
+        self.assertTrue(demo["coverage_complete"])
+        self.assertFalse(demo["user_files_scanned"])
+        self.assertFalse(demo["execution_authorized"])
+        self.assertEqual([(row["folder"], row["logical_bytes"]) for row in demo["directories"]],
+                         [("Downloads", 384 * 1024), ("Build output", 96 * 1024), ("Notes", 16 * 1024)])
+        self.assertNotIn(str(temporary_parent), json.dumps(demo))
+        self.assertIn("384 KiB", readable)
+        self.assertEqual(list(temporary_parent.iterdir()), [])
+        self.assertEqual(marker.read_text(encoding="utf-8"), "do not touch")
+        self.call("demo", "--root", self.root, success=False)
+
     def test_scan_saves_private_machine_result_and_readable_summary(self):
         output = self.base / "audit.json"
         response = self.call("scan", "quick", "--root", self.root, "--output", output)
