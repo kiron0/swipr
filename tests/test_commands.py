@@ -57,6 +57,27 @@ class Commands(Fixture):
         if os.name == "posix":
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
 
+    def test_compact_discovery_omits_paths_and_saves_full_inventory(self):
+        specimen = self.root / "private-fixture-filename.txt"
+        specimen.write_text("synthetic", encoding="utf-8")
+        output = self.base / "audit.json"
+        response = self.call("find", "large", "--root", self.root, "--summary-json",
+                             "--private", "--output", output)
+        self.assertNotIn(str(self.root), response.stdout)
+        self.assertNotIn(specimen.name, response.stdout)
+        summary = json.loads(response.stdout)["result"]
+        self.assertTrue(summary["full_result_saved"])
+        self.assertTrue(summary["coverage_complete"])
+        self.assertFalse(summary["execution_authorized"])
+        self.assertGreater(summary["displayed_match_count"], 0)
+        self.assertNotIn("inventory", summary)
+        paths = [item["path"] for item in json.loads(output.read_text())["result"]["inventory"]["entries"]]
+        self.assertIn(str(specimen), paths)
+        targeted = self.call("scan", "quick", "--root", self.root, "--summary-json")
+        self.assertFalse(json.loads(targeted.stdout)["result"]["full_result_saved"])
+        error = self.call("find", "large", "--summary-json", success=False)
+        self.assertEqual(json.loads(error.stdout)["error"]["code"], "REFUSED")
+
     def test_guide_never_inspects_folders_or_assumes_scope(self):
         before = set(self.base.rglob("*"))
         missing = self.base / "does-not-exist"

@@ -186,6 +186,21 @@ Shared scan/find options:
 | `--json` | Machine-readable result on stdout |
 | `--output FILE` | Save a new private JSON result; never overwrite |
 
+## Compact output for agents
+
+Use `--summary-json` with `find` or a targeted `scan` (not `scan full`) for an
+allowlisted JSON summary of coverage, counts, storage totals, and whether results
+were saved. It omits roots, paths, filenames, candidate IDs, and raw hashes.
+
+```sh
+python scripts/swipr.py scan quick --root "/path/to/folder" --summary-json --output audit.json
+```
+
+The compact response is printed to stdout. If `--output` is supplied, it still
+saves a full private inventory for local inspection and planning. Do not share
+that file as a redacted report. `--summary-json` and `--json` are alternatives.
+Use the normal full review flow for removal.
+
 ## Find large files, directories and duplicates
 
 ```sh

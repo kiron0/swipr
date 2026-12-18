@@ -79,7 +79,9 @@ python scripts/swipr.py doctor
 python scripts/swipr.py scan quick --root "/path/to/folder" --output audit.json
 ```
 
-Keep saved JSON inventories private: they can include local file paths. The Skills CLI usually installs the adapter at `.agents/skills/swipr/scripts/swipr.py` in the project.
+Add `--summary-json` to a targeted scan or find command for counts and coverage
+without filenames or paths on stdout. Keep saved JSON inventories private: they
+can include local file paths. The Skills CLI usually installs the adapter at `.agents/skills/swipr/scripts/swipr.py` in the project.
 
 - [Commands](COMMANDS.md): options, input, output, and approval flows
 - [Agent instructions](SKILL.md): how agents should run Swipr and handle results

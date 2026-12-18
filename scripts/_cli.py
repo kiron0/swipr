@@ -57,10 +57,14 @@ def parser():
     root.add_argument("--version", action="version", version="swipr " + core.VERSION)
     commands = root.add_subparsers(dest="command", metavar="COMMAND")
 
-    def leaf(parent, name, route, description):
+    def leaf(parent, name, route, description, *, compact=False):
         p = parent.add_parser(name, help=description, description=description)
         p.set_defaults(route=route)
-        p.add_argument("--json", action="store_true", help="Print the machine-readable JSON envelope")
+        formats = p.add_mutually_exclusive_group()
+        formats.add_argument("--json", action="store_true", help="Print the full private JSON envelope")
+        if compact:
+            formats.add_argument("--summary-json", action="store_true",
+                                 help="Print counts and coverage without paths or filenames")
         p.add_argument("--output", metavar="FILE", help="Save a new private result file; existing files are never overwritten")
         return p
 
@@ -103,17 +107,17 @@ def parser():
 
     scans = group("scan", "Run a read-only scoped audit")
     for mode in ("full", "quick", "deep", "developer", "emergency", "targeted", "health", "safe-cleanup", "custom"):
-        p = leaf(scans, mode, "scan", mode + " audit; no file changes")
+        p = leaf(scans, mode, "scan", mode + " audit; no file changes", compact=mode != "full")
         p.set_defaults(mode=mode); add_scope(p)
         if mode == "full":
             p.set_defaults(max_entries=100000, max_depth=32, max_seconds=60)
 
     finds = group("find", "Find files, directories, or exact duplicates without removal")
     for name in ("large", "directories", "duplicates"):
-        p = leaf(finds, name, "find", "Read-only " + name + " discovery")
+        p = leaf(finds, name, "find", "Read-only " + name + " discovery", compact=True)
         add_scope(p)
         if name in {"large", "directories"}:
-            p.add_argument("--private", action="store_true", help="Include relative names in terminal output; keep it private")
+            p.add_argument("--private", action="store_true", help="Include relative names in human-readable output only")
         if name == "large":
             p.add_argument("--min-bytes", type=int, default=0)
             p.add_argument("--older-than-days", type=int, default=0)
@@ -354,6 +358,30 @@ def render_matches(action, matches, roots, private=False):
     return "\nMatches:\n\n" + "\n".join(rows) + "\n"
 
 
+def compact_audit_summary(result, *, saved=False):
+    """Allowlist numeric and boolean fields; do not copy any path-bearing objects."""
+    inventory = result["inventory"]
+    analysis = result["analysis"]
+    summary = {
+        "schema_version": 1,
+        "root_count": len(inventory["roots"]),
+        "entries_visited": inventory["entries_visited"],
+        "coverage_complete": inventory["complete"],
+        "skipped_or_limited_locations": len(inventory["issues"]),
+        "project_analysis_complete": analysis["project_analysis_complete"],
+        "duplicate_hash_issues": len(analysis["issues"]),
+        "totals": {kind: {key: inventory["summary"][kind][key]
+                          for key in ("count", "logical_bytes", "allocated_bytes_known")}
+                   for kind in sorted(core.KINDS)},
+        "full_result_saved": saved,
+        "execution_authorized": False,
+        "changes_made": False,
+    }
+    if "matches" in result:
+        summary["displayed_match_count"] = len(result["matches"])
+    return summary
+
+
 def reserve_output(path):
     file = Path(os.path.abspath(os.path.expanduser(path)))
     existing = file.parent
@@ -382,6 +410,7 @@ def main(argv=None):
         root.print_help(); return 0
     if args.route == "help":
         root.parse_args([*args.topic, "--help"]); return 0
+    summary_json = getattr(args, "summary_json", False)
     output = None
     output_written = False
     stage = 'output creation' if args.output else 'command execution'
@@ -390,9 +419,13 @@ def main(argv=None):
             output = reserve_output(args.output)
         stage = 'command execution'
         result = dispatch(args)
-        encoded = json.dumps({"ok": True, "result": result}, ensure_ascii=True, allow_nan=False)
         text = result.get("markdown") if isinstance(result, dict) else None
-        if args.json:
+        if args.json or output:
+            encoded = json.dumps({"ok": True, "result": result}, ensure_ascii=True, allow_nan=False)
+        if summary_json:
+            summary = compact_audit_summary(result, saved=bool(output))
+            display = json.dumps({"ok": True, "result": summary}, allow_nan=False)
+        elif args.json:
             display = encoded
         elif args.route == "start" and args.guide:
             display = guide.render_start(result)
@@ -432,6 +465,8 @@ def main(argv=None):
     except (core.Refusal, OSError, ValueError, KeyError, TypeError, OverflowError) as error:
         code = "REFUSED" if isinstance(error, core.Refusal) else "ALREADY_EXISTS" if isinstance(error, FileExistsError) else 'PERMISSION_DENIED' if isinstance(error, PermissionError) else 'NOT_FOUND' if isinstance(error, FileNotFoundError) else "INVALID_OR_UNAVAILABLE"
         message = str(error) if isinstance(error, core.Refusal) else ('Permission denied during ' + stage + '. Check scoped host filesystem/sandbox access; do not automatically retry changes.' if isinstance(error, PermissionError) else 'Output or one-use operation record already exists; inspect its status before retrying.' if isinstance(error, FileExistsError) else 'Required filesystem object was not found during ' + stage + '.' if isinstance(error, FileNotFoundError) else 'Invalid request or unavailable filesystem during ' + stage + '. Inspect operation records before retrying changes.')
+        if summary_json and isinstance(error, core.Refusal):
+            message = "The command was refused. Review its scope and required permissions."
         detail = {'code': code, 'message': message, 'stage': stage}
         if isinstance(getattr(error, 'winerror', None), int):
             detail['winerror'] = error.winerror
@@ -439,7 +474,9 @@ def main(argv=None):
         if output and not output_written:
             with contextlib.suppress(OSError):
                 output.write(encoded + "\n"); output.flush()
-        print(encoded if args.json else "swipr: " + message, file=sys.stdout if args.json else sys.stderr)
+        machine_output = args.json or summary_json
+        print(encoded if machine_output else "swipr: " + message,
+              file=sys.stdout if machine_output else sys.stderr)
         return 2
     finally:
         if output:
