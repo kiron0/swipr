@@ -198,7 +198,8 @@ were saved. It omits roots, paths, filenames, candidate IDs, and raw hashes.
 python scripts/swipr.py scan quick --root "/path/to/folder" --summary-json --output audit.json
 ```
 
-The compact response is printed to stdout. If `--output` is supplied, it still
+The compact response is printed to stdout without building a cleanup proposal. If
+`--output` is supplied, Swipr generates the full result as well and
 saves a full private inventory for local inspection and planning. Do not share
 that file as a redacted report. `--summary-json` and `--json` are alternatives.
 Use the normal full review flow for removal.
@@ -220,8 +221,9 @@ paths; do not share them as redacted reports.
 
 Duplicate hashing reads content only after approval, is bounded, and is unavailable on
 Windows in the current backend. `--top` limits the duplicate groups in the matches view;
-the full results remain in `analysis.duplicates` in the private JSON. Duplicate groups
-are never automatically removed.
+the terminal identifies groups by number, not by content hash. The full results and
+hashes remain in `analysis.duplicates` in the private JSON. Duplicate groups are never
+automatically removed.
 
 ## Native and protected inspection
 

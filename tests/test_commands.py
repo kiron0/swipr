@@ -99,6 +99,35 @@ class Commands(Fixture):
         error = self.call("find", "large", "--summary-json", success=False)
         self.assertEqual(json.loads(error.stdout)["error"]["code"], "REFUSED")
 
+    def test_compact_stdout_skips_unused_cleanup_proposal_and_guidance(self):
+        parser = cli.parser()
+        plain = parser.parse_args(["scan", "quick", "--root", str(self.root), "--summary-json"])
+        saved = parser.parse_args(["scan", "quick", "--root", str(self.root), "--summary-json",
+                                   "--output", str(self.base / "audit.json")])
+        with patch.object(cli.audit, "recommendations", wraps=cli.audit.recommendations) as proposals, \
+             patch.object(cli.guide, "next_steps", wraps=cli.guide.next_steps) as guidance:
+            compact = cli.dispatch(plain)
+            proposals.assert_not_called()
+            guidance.assert_not_called()
+            self.assertNotIn("proposal", compact)
+            self.assertNotIn("guidance", compact)
+            full = cli.dispatch(saved)
+            proposals.assert_called_once()
+            guidance.assert_called_once()
+        self.assertIn("proposal", full)
+        self.assertIn("guidance", full)
+        self.assertEqual(cli.compact_audit_summary(compact), cli.compact_audit_summary(full))
+
+    def test_duplicate_preview_uses_group_numbers_not_content_fingerprints(self):
+        digest = "a" * 64
+        reference = "b" * 24
+        other = "c" * 24
+        result = cli.render_matches("duplicates", [{"sha256": digest, "reference_candidate_id": reference,
+                                                   "candidate_ids": [reference, other]}], [str(self.root)])
+        self.assertIn(f"| 1 | 2 | {reference} | {other} |", result)
+        self.assertNotIn(digest[:16], result)
+        self.assertIn("PROTECTED", result)
+
     def test_guide_never_inspects_folders_or_assumes_scope(self):
         before = set(self.base.rglob("*"))
         missing = self.base / "does-not-exist"
@@ -138,6 +167,12 @@ class Commands(Fixture):
         self.assertIn(distinctive.name, named_dirs)
         empty = self.call("find", "large", "--root", self.root, "--min-bytes", str(2**60)).stdout
         self.assertIn("Matches: none within the recorded scope.", empty)
+
+    def test_empty_find_reports_partial_coverage_when_scan_hits_a_limit(self):
+        result = self.call("find", "large", "--root", self.root, "--min-bytes", str(2**60),
+                           "--max-entries", "1").stdout
+        self.assertIn("Matches: none found in the results checked. Coverage is partial.", result)
+        self.assertNotIn("Matches: none within the recorded scope.", result)
 
     def test_explain_uses_saved_evidence_without_touching_changed_files(self):
         file, scanned = self.save_audit()

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Number duplicate groups in terminal output instead of showing content fingerprints.
+- Skip unused cleanup proposals for stdout-only compact summaries; saved audits stay complete.
+- Report partial coverage explicitly when discovery returns no matches.
+
 ## 0.1.6 — 2026-11-26
 
 - Harden request validation: empty or blank roots and exclusions, boolean or

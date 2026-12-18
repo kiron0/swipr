@@ -278,7 +278,8 @@ def dispatch(args):
             request.update(mode="duplicates", content_read_approved=args.allow_content_read, max_hash_bytes=args.max_hash_bytes)
         if route == "find" and action == "large":
             core.require(args.min_bytes >= 0 and args.older_than_days >= 0, "Find filters must be nonnegative")
-        result = audit.audit(request)
+        compact_only = getattr(args, "summary_json", False) and not args.output
+        result = audit.audit(request, include_proposal=not compact_only)
         if route == "find":
             if action == "directories":
                 result["matches"] = result["analysis"]["directories"][:args.top]
@@ -291,7 +292,8 @@ def dispatch(args):
                            and (not args.older_than_days or now_ns - e["identity"]["mtime_ns"] >= args.older_than_days * 86400 * 10**9)
                            and (not extensions or Path(e["path"]).suffix.lower() in extensions)]
                 result["matches"] = audit.sort_entries(entries, args.sort, args.top)
-        result["guidance"] = guide.next_steps(result["inventory"], args.output)
+        if not compact_only:
+            result["guidance"] = guide.next_steps(result["inventory"], args.output)
         return result
     if route == "inspect":
         request = {"authorized": getattr(args, "allow_native", False)}
@@ -369,8 +371,10 @@ def render_health(health, roots):
     return ("\nStorage health:\n" + "\n".join(lines) + "\n") if lines else ""
 
 
-def render_matches(action, matches, roots, private=False):
+def render_matches(action, matches, roots, private=False, *, coverage_complete=True):
     if not matches:
+        if not coverage_complete:
+            return "\nMatches: none found in the results checked. Coverage is partial.\n"
         return "\nMatches: none within the recorded scope.\n"
     if action == "directories":
         rows = ["| Directory | Files | Logical bytes | Coverage |", "|---|---:|---:|---|"]
@@ -379,14 +383,14 @@ def render_matches(action, matches, roots, private=False):
             coverage = "complete" if match.get("coverage_complete") else "partial"
             rows.append(f"| {label} | {match['files']} | {match['logical_bytes']} | {coverage} |")
     elif action == "duplicates":
-        rows = ["| SHA-256 | Copies | Reference ID | Other IDs |", "|---|---:|---|---|"]
-        for match in matches:
+        rows = ["| Group | Copies | Reference ID | Other IDs |", "|---|---:|---|---|"]
+        for index, match in enumerate(matches, 1):
             reference = match["reference_candidate_id"]
             others = [item for item in match["candidate_ids"] if item != reference]
             preview = ", ".join(others[:5])
             if len(others) > 5:
                 preview += f", +{len(others) - 5} more"
-            rows.append(f"| {match['sha256'][:16]} | {len(match['candidate_ids'])} | {reference} | {preview} |")
+            rows.append(f"| {index} | {len(match['candidate_ids'])} | {reference} | {preview} |")
         rows.append("\nExact content matches stay PROTECTED; the reference copy is a heuristic and nothing is removed automatically.")
     else:
         rows = ["| ID | Logical bytes | Modified (UTC) | Classification | Location |", "|---|---:|---|---|---|"]
@@ -487,7 +491,9 @@ def main(argv=None):
             display += render_health(result["analysis"].get("health", []), result["inventory"]["roots"])
             if "matches" in result:
                 display += render_matches(getattr(args, "action", None), result["matches"],
-                                          result["inventory"]["roots"], private=getattr(args, "private", False))
+                                          result["inventory"]["roots"], private=getattr(args, "private", False),
+                                          coverage_complete=(result["inventory"]["complete"]
+                                                             and not result["analysis"]["issues"]))
             if not result["analysis"].get("project_analysis_complete", True):
                 display += "\nProject evidence analysis is partial; review JSON limits.\n"
             if result["analysis"]["issues"]:

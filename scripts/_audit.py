@@ -364,7 +364,7 @@ def resolve_scope(request):
     return scan_request, restrictions
 
 
-def audit(request):
+def audit(request, *, include_proposal=True):
     mode = request.get("mode", "quick")
     core.require(mode in MODES, "Unknown audit mode")
     if mode == "compare":
@@ -379,10 +379,12 @@ def audit(request):
         analysis_request.update(duplicates=True, content_read_approved=request.get("content_read_approved", False),
                                 max_hash_bytes=min(req_hash, restrictions.get("max_hash_bytes", 4 * 1024**3)))
     analysis = core.analyze(analysis_request)
-    return {"schema_version": 1, "mode": mode, "inventory": inventory, "analysis": analysis,
-            "proposal": recommendations({"inventory": inventory, "project_artifacts": analysis["project_artifacts"],
-                                         "project_analysis_complete": analysis["project_analysis_complete"]}), "changes_made": False,
-            "execution_authorized": False,
-            "restrictions": {"preserve_offline": restrictions.get("preserve_offline", False),
-                             "never_permanently_delete": restrictions.get("never_permanently_delete", False)},
-            "next": "Review the exact proposal; this audit grants no execution permission"}
+    result = {"schema_version": 1, "mode": mode, "inventory": inventory, "analysis": analysis,
+              "changes_made": False, "execution_authorized": False,
+              "restrictions": {"preserve_offline": restrictions.get("preserve_offline", False),
+                               "never_permanently_delete": restrictions.get("never_permanently_delete", False)},
+              "next": "Review the exact proposal; this audit grants no execution permission"}
+    if include_proposal:
+        result["proposal"] = recommendations({"inventory": inventory, "project_artifacts": analysis["project_artifacts"],
+                                              "project_analysis_complete": analysis["project_analysis_complete"]})
+    return result
