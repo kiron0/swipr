@@ -196,10 +196,15 @@ python scripts/swipr.py find duplicates --root "/path/to/Downloads" --allow-cont
 ```
 
 `find large` filters the full bounded inventory before ranking. Its age/size/type
-filters are discovery tools, not deletion criteria. Terminal matches include local
-paths; use a redacted report for sharing. Duplicate hashing reads content only after
-approval, is bounded, and is unavailable on Windows in the current backend.
-Duplicate groups are never automatically removed.
+filters are discovery tools, not deletion criteria. Terminal matches hide local names by
+default. Use `--private` with `find large` or `find directories` to show relative paths
+when inspecting results privately. Machine JSON and saved inventories still contain local
+paths; do not share them as redacted reports.
+
+Duplicate hashing reads content only after approval, is bounded, and is unavailable on
+Windows in the current backend. `--top` limits the duplicate groups in the matches view;
+the full results remain in `analysis.duplicates` in the private JSON. Duplicate groups
+are never automatically removed.
 
 ## Native and protected inspection
 

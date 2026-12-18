@@ -112,6 +112,8 @@ def parser():
     for name in ("large", "directories", "duplicates"):
         p = leaf(finds, name, "find", "Read-only " + name + " discovery")
         add_scope(p)
+        if name in {"large", "directories"}:
+            p.add_argument("--private", action="store_true", help="Include relative names in terminal output; keep it private")
         if name == "large":
             p.add_argument("--min-bytes", type=int, default=0)
             p.add_argument("--older-than-days", type=int, default=0)
@@ -238,14 +240,14 @@ def dispatch(args):
             if action == "directories":
                 result["matches"] = result["analysis"]["directories"][:args.top]
             elif action == "duplicates":
-                result["matches"] = result["analysis"]["duplicates"]
+                result["matches"] = result["analysis"]["duplicates"][:args.top]
             else:
                 extensions = {"." + x.lower().lstrip(".") for x in args.extension}
                 now_ns = time.time_ns()
                 entries = [e for e in result["inventory"]["entries"] if e["logical_bytes"] >= args.min_bytes
                            and (not args.older_than_days or now_ns - e["identity"]["mtime_ns"] >= args.older_than_days * 86400 * 10**9)
                            and (not extensions or Path(e["path"]).suffix.lower() in extensions)]
-                result["matches"] = audit.sort_entries(entries, args.sort)[:min(args.top, 100)]
+                result["matches"] = audit.sort_entries(entries, args.sort, args.top)
         result["guidance"] = guide.next_steps(result["inventory"], args.output)
         return result
     if route == "inspect":
@@ -324,22 +326,30 @@ def render_health(health, roots):
     return ("\nStorage health:\n" + "\n".join(lines) + "\n") if lines else ""
 
 
-def render_matches(action, matches, roots):
+def render_matches(action, matches, roots, private=False):
     if not matches:
         return "\nMatches: none within the recorded scope.\n"
     if action == "directories":
         rows = ["| Directory | Files | Logical bytes | Coverage |", "|---|---:|---:|---|"]
-        rows += [f"| {cell(relative(m['path'], roots))} | {m['files']} | {m['logical_bytes']} | {'complete' if m.get('coverage_complete') else 'partial'} |" for m in matches]
+        for index, match in enumerate(matches, 1):
+            label = cell(relative(match["path"], roots)) if private else f"directory {index}"
+            coverage = "complete" if match.get("coverage_complete") else "partial"
+            rows.append(f"| {label} | {match['files']} | {match['logical_bytes']} | {coverage} |")
     elif action == "duplicates":
         rows = ["| SHA-256 | Copies | Reference ID | Other IDs |", "|---|---:|---|---|"]
-        rows += [f"| {m['sha256'][:16]} | {len(m['candidate_ids'])} | {m['reference_candidate_id']} | "
-                 + ", ".join(i for i in m["candidate_ids"] if i != m["reference_candidate_id"]) + " |" for m in matches]
+        for match in matches:
+            reference = match["reference_candidate_id"]
+            others = [item for item in match["candidate_ids"] if item != reference]
+            preview = ", ".join(others[:5])
+            if len(others) > 5:
+                preview += f", +{len(others) - 5} more"
+            rows.append(f"| {match['sha256'][:16]} | {len(match['candidate_ids'])} | {reference} | {preview} |")
         rows.append("\nExact content matches stay PROTECTED; the reference copy is a heuristic and nothing is removed automatically.")
     else:
         rows = ["| ID | Logical bytes | Modified (UTC) | Classification | Location |", "|---|---:|---|---|---|"]
         rows += [f"| {m['id']} | {m['logical_bytes']} | "
                  + time.strftime('%Y-%m-%d', time.gmtime(m['identity']['mtime_ns'] / 10**9))
-                 + f" | {m['classification']} | {cell(relative(m['path'], roots))} |" for m in matches]
+                 + f" | {m['classification']} | {cell(relative(m['path'], roots)) if private else 'hidden'} |" for m in matches]
         rows.append("\nLarge files are informational; size alone never makes a file removable.")
     return "\nMatches:\n\n" + "\n".join(rows) + "\n"
 
@@ -402,7 +412,8 @@ def main(argv=None):
             display = core.human_report({"inventory": result["inventory"]})["markdown"]
             display += render_health(result["analysis"].get("health", []), result["inventory"]["roots"])
             if "matches" in result:
-                display += render_matches(getattr(args, "action", None), result["matches"], result["inventory"]["roots"])
+                display += render_matches(getattr(args, "action", None), result["matches"],
+                                          result["inventory"]["roots"], private=getattr(args, "private", False))
             if not result["analysis"].get("project_analysis_complete", True):
                 display += "\nProject evidence analysis is partial; review JSON limits.\n"
             if result["analysis"]["issues"]:

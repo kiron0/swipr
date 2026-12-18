@@ -75,14 +75,25 @@ class Commands(Fixture):
         self.assertEqual(before, set(self.base.rglob("*")))
 
     def test_find_renders_readable_matches_without_absolute_paths(self):
+        distinctive = self.root / "fixture-private-name"
+        distinctive.mkdir()
+        (distinctive / "fixture-private-file.txt").write_text("test", encoding="utf-8")
         large = self.call("find", "large", "--root", self.root, "--min-bytes", "0").stdout
         self.assertIn("| ID | Logical bytes | Modified (UTC) | Classification | Location |", large)
-        self.assertIn("root 1/", large)
+        self.assertNotIn(distinctive.name, large)
+        self.assertNotIn("fixture-private-file", large)
+        named = self.call("find", "large", "--root", self.root, "--private").stdout
+        self.assertIn(distinctive.name, named)
+        self.assertIn("fixture-private-file", named)
+        self.assertNotIn(str(self.root), named)
         self.assertNotIn(str(self.root), large)
         self.assertNotIn('"identity"', large)
         directories = self.call("find", "directories", "--root", self.root).stdout
         self.assertIn("| Directory | Files | Logical bytes | Coverage |", directories)
         self.assertNotIn(str(self.root), directories)
+        self.assertNotIn(distinctive.name, directories)
+        named_dirs = self.call("find", "directories", "--root", self.root, "--private").stdout
+        self.assertIn(distinctive.name, named_dirs)
         empty = self.call("find", "large", "--root", self.root, "--min-bytes", str(2**60)).stdout
         self.assertIn("Matches: none within the recorded scope.", empty)
 
@@ -167,6 +178,18 @@ class Commands(Fixture):
         result = self.data("find", "duplicates", "--root", self.root, "--allow-content-read")
         self.assertEqual(len(result["matches"]), 1)
         self.assertFalse(result["matches"][0]["automatic_removal"])
+
+    @unittest.skipUnless(os.name == "posix", "Safe content handles are POSIX-only")
+    def test_duplicate_matches_respect_top_and_bound_terminal_preview(self):
+        for index in range(8):
+            (self.root / f"copy-{index}.bin").write_bytes(b"saw a duplicate")
+        for name in ("other-a.bin", "other-b.bin"):
+            (self.root / name).write_bytes(b"another duplicate group")
+        args = ("find", "duplicates", "--root", self.root, "--allow-content-read", "--top", "1")
+        result = self.data(*args)
+        self.assertEqual(len(result["matches"]), 1)
+        self.assertEqual(len(result["analysis"]["duplicates"]), 2)
+        self.assertIn("+2 more", self.call(*args[:-2]).stdout)
 
     def test_native_commands_refuse_without_scope_permission(self):
         for name in ("apps", "storage", "docker"):

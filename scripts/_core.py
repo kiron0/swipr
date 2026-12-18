@@ -13,6 +13,7 @@ import hmac
 import html
 import fnmatch
 import getpass
+import heapq
 import json
 import math
 import os
@@ -521,7 +522,7 @@ def analyze(request):
     entries = inventory["entries"]
     top = _bounded_int(request.get("top"), 20, 1, 100, "Invalid top limit")
     out = {"schema_version": 1, "summary": summarize(entries),
-           "largest": sorted(entries, key=lambda x: x["logical_bytes"], reverse=True)[:top],
+           "largest": heapq.nlargest(top, entries, key=lambda x: x["logical_bytes"]),
            "duplicates": [], "hash_bytes_read": 0, "hash_budget_charged_bytes": 0, "issues": [], "changes_made": False}
     if request.get("duplicates"):
         require(request.get("content_read_approved") is True, "Duplicate hashing requires explicit content-read approval")
