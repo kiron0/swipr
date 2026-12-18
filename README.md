@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="assets/readme-cover.svg" alt="Swipr: less guesswork, more clarity. Audit your storage and review every change." width="1200" />
+  <img src="assets/swipr-icon.svg" width="56" height="56" alt="">
+</p>
+
+<h1 align="center">Swipr</h1>
+
+<p align="center">
+  Audit local storage and review cleanup before anything is removed.
 </p>
 
 <p align="center">
-  <a href="https://skills.sh/kiron0/swipr/swipr">View Swipr on skills.sh</a>
+  <a href="https://skills.sh/kiron0/swipr/swipr">View on skills.sh</a>
+  &nbsp;·&nbsp;
+  <a href="COMMANDS.md">Command reference</a>
 </p>
-
-# Swipr
-
-**Understand your disk. Review what can go.**
-
-An agent skill for local storage audits and carefully approved cleanup.
-Find large files, investigate developer storage, and understand the evidence
-before making changes.
 
 ## Install
 

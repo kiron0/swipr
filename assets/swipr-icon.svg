@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Swipr</title>
+  <rect x="1" y="1" width="94" height="94" rx="22" fill="#EDF3EC" stroke="#CCD8CE" stroke-width="2"/>
+  <path d="M61 28C56 24 50 22 43 24C35 26 31 31 31 38C31 46 38 50 48 52C58 54 64 58 64 65C64 73 57 78 47 78C39 78 32 75 27 69" fill="none" stroke="#263B33" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="73" cy="28" r="4.5" fill="#528364"/>
+</svg>
