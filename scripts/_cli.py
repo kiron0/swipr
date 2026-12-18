@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 import stat
+import tempfile
 import time
 
 import _audit as audit
@@ -57,10 +58,14 @@ def parser():
     root.add_argument("--version", action="version", version="swipr " + core.VERSION)
     commands = root.add_subparsers(dest="command", metavar="COMMAND")
 
-    def leaf(parent, name, route, description):
+    def leaf(parent, name, route, description, *, compact=False):
         p = parent.add_parser(name, help=description, description=description)
         p.set_defaults(route=route)
-        p.add_argument("--json", action="store_true", help="Print the machine-readable JSON envelope")
+        formats = p.add_mutually_exclusive_group()
+        formats.add_argument("--json", action="store_true", help="Print the full private JSON envelope")
+        if compact:
+            formats.add_argument("--summary-json", action="store_true",
+                                 help="Print counts and coverage without paths or filenames")
         p.add_argument("--output", metavar="FILE", help="Save a new private result file; existing files are never overwritten")
         return p
 
@@ -89,6 +94,9 @@ def parser():
     p = commands.add_parser("help", help="Show command help without scanning")
     p.add_argument("topic", nargs="*")
     p.set_defaults(route="help")
+    p = commands.add_parser("demo", help="Try an audit on disposable sample files, not your folders")
+    p.set_defaults(route="demo", output=None)
+    p.add_argument("--json", action="store_true", help="Print a path-free JSON demo result")
     p = leaf(commands, "start", "start", "Scan and analyze the current user profile, then present review choices")
     p.add_argument("--goal", choices=tuple(guide.GOALS), default="full")
     p.add_argument("--guide", action="store_true", help="Only suggest a workflow; do not scan")
@@ -103,15 +111,17 @@ def parser():
 
     scans = group("scan", "Run a read-only scoped audit")
     for mode in ("full", "quick", "deep", "developer", "emergency", "targeted", "health", "safe-cleanup", "custom"):
-        p = leaf(scans, mode, "scan", mode + " audit; no file changes")
+        p = leaf(scans, mode, "scan", mode + " audit; no file changes", compact=mode != "full")
         p.set_defaults(mode=mode); add_scope(p)
         if mode == "full":
             p.set_defaults(max_entries=100000, max_depth=32, max_seconds=60)
 
     finds = group("find", "Find files, directories, or exact duplicates without removal")
     for name in ("large", "directories", "duplicates"):
-        p = leaf(finds, name, "find", "Read-only " + name + " discovery")
+        p = leaf(finds, name, "find", "Read-only " + name + " discovery", compact=True)
         add_scope(p)
+        if name in {"large", "directories"}:
+            p.add_argument("--private", action="store_true", help="Include relative names in human-readable output only")
         if name == "large":
             p.add_argument("--min-bytes", type=int, default=0)
             p.add_argument("--older-than-days", type=int, default=0)
@@ -211,8 +221,43 @@ def scoped(args, allow_default=False):
     return request
 
 
+def demo_result():
+    fixture = {
+        "Downloads": {"sample-video.bin": 256 * 1024, "sample-export.bin": 128 * 1024},
+        "Build output": {"sample-build.bin": 96 * 1024},
+        "Notes": {"sample-notes.bin": 16 * 1024},
+    }
+    with tempfile.TemporaryDirectory(prefix="swipr-demo-") as temporary:
+        root = Path(temporary).resolve()
+        for folder, files in fixture.items():
+            (root / folder).mkdir()
+            for filename, size in files.items():
+                (root / folder / filename).write_bytes(bytes(size))
+        inventory = core.scan({"roots": [str(root)], "max_entries": 32, "max_depth": 2, "max_seconds": 10})
+        buckets = {str(root / folder): folder for folder in fixture}
+        rows = [{"folder": buckets[row["path"]], "files": row["files"], "logical_bytes": row["logical_bytes"]}
+                for row in audit.directory_totals(inventory) if row["path"] in buckets]
+        return {"sample_only": True, "coverage_complete": inventory["complete"],
+                "files_found": len(inventory["entries"]), "directories": rows,
+                "execution_authorized": False, "user_files_scanned": False}
+
+
+def render_demo(result):
+    coverage = "complete" if result["coverage_complete"] else "partial"
+    lines = ["# Swipr demo", "", "Sample files only. No user folders were scanned.",
+             f"Coverage: {coverage}; {result['files_found']} sample files found.", "",
+             "| Sample folder | Files | Logical size |", "|---|---:|---:|"]
+    for row in result["directories"]:
+        lines.append(f"| {row['folder']} | {row['files']} | {row['logical_bytes'] // 1024} KiB |")
+    lines.extend(["", "No cleanup plan was created. Size alone does not make a file safe to delete.",
+                  'Next: scan quick --root "/path/to/a/folder" for a read-only audit of a folder you choose.'])
+    return "\n".join(lines)
+
+
 def dispatch(args):
     route, action = args.route, getattr(args, "action", None)
+    if route == "demo":
+        return demo_result()
     if route == "start":
         if args.guide:
             return guide.start(args.goal, args.root)
@@ -233,20 +278,22 @@ def dispatch(args):
             request.update(mode="duplicates", content_read_approved=args.allow_content_read, max_hash_bytes=args.max_hash_bytes)
         if route == "find" and action == "large":
             core.require(args.min_bytes >= 0 and args.older_than_days >= 0, "Find filters must be nonnegative")
-        result = audit.audit(request)
+        compact_only = getattr(args, "summary_json", False) and not args.output
+        result = audit.audit(request, include_proposal=not compact_only)
         if route == "find":
             if action == "directories":
                 result["matches"] = result["analysis"]["directories"][:args.top]
             elif action == "duplicates":
-                result["matches"] = result["analysis"]["duplicates"]
+                result["matches"] = result["analysis"]["duplicates"][:args.top]
             else:
                 extensions = {"." + x.lower().lstrip(".") for x in args.extension}
                 now_ns = time.time_ns()
                 entries = [e for e in result["inventory"]["entries"] if e["logical_bytes"] >= args.min_bytes
                            and (not args.older_than_days or now_ns - e["identity"]["mtime_ns"] >= args.older_than_days * 86400 * 10**9)
                            and (not extensions or Path(e["path"]).suffix.lower() in extensions)]
-                result["matches"] = audit.sort_entries(entries, args.sort)[:min(args.top, 100)]
-        result["guidance"] = guide.next_steps(result["inventory"], args.output)
+                result["matches"] = audit.sort_entries(entries, args.sort, args.top)
+        if not compact_only:
+            result["guidance"] = guide.next_steps(result["inventory"], args.output)
         return result
     if route == "inspect":
         request = {"authorized": getattr(args, "allow_native", False)}
@@ -324,24 +371,58 @@ def render_health(health, roots):
     return ("\nStorage health:\n" + "\n".join(lines) + "\n") if lines else ""
 
 
-def render_matches(action, matches, roots):
+def render_matches(action, matches, roots, private=False, *, coverage_complete=True):
     if not matches:
+        if not coverage_complete:
+            return "\nMatches: none found in the results checked. Coverage is partial.\n"
         return "\nMatches: none within the recorded scope.\n"
     if action == "directories":
         rows = ["| Directory | Files | Logical bytes | Coverage |", "|---|---:|---:|---|"]
-        rows += [f"| {cell(relative(m['path'], roots))} | {m['files']} | {m['logical_bytes']} | {'complete' if m.get('coverage_complete') else 'partial'} |" for m in matches]
+        for index, match in enumerate(matches, 1):
+            label = cell(relative(match["path"], roots)) if private else f"directory {index}"
+            coverage = "complete" if match.get("coverage_complete") else "partial"
+            rows.append(f"| {label} | {match['files']} | {match['logical_bytes']} | {coverage} |")
     elif action == "duplicates":
-        rows = ["| SHA-256 | Copies | Reference ID | Other IDs |", "|---|---:|---|---|"]
-        rows += [f"| {m['sha256'][:16]} | {len(m['candidate_ids'])} | {m['reference_candidate_id']} | "
-                 + ", ".join(i for i in m["candidate_ids"] if i != m["reference_candidate_id"]) + " |" for m in matches]
+        rows = ["| Group | Copies | Reference ID | Other IDs |", "|---|---:|---|---|"]
+        for index, match in enumerate(matches, 1):
+            reference = match["reference_candidate_id"]
+            others = [item for item in match["candidate_ids"] if item != reference]
+            preview = ", ".join(others[:5])
+            if len(others) > 5:
+                preview += f", +{len(others) - 5} more"
+            rows.append(f"| {index} | {len(match['candidate_ids'])} | {reference} | {preview} |")
         rows.append("\nExact content matches stay PROTECTED; the reference copy is a heuristic and nothing is removed automatically.")
     else:
         rows = ["| ID | Logical bytes | Modified (UTC) | Classification | Location |", "|---|---:|---|---|---|"]
         rows += [f"| {m['id']} | {m['logical_bytes']} | "
                  + time.strftime('%Y-%m-%d', time.gmtime(m['identity']['mtime_ns'] / 10**9))
-                 + f" | {m['classification']} | {cell(relative(m['path'], roots))} |" for m in matches]
+                 + f" | {m['classification']} | {cell(relative(m['path'], roots)) if private else 'hidden'} |" for m in matches]
         rows.append("\nLarge files are informational; size alone never makes a file removable.")
     return "\nMatches:\n\n" + "\n".join(rows) + "\n"
+
+
+def compact_audit_summary(result, *, saved=False):
+    """Allowlist numeric and boolean fields; do not copy any path-bearing objects."""
+    inventory = result["inventory"]
+    analysis = result["analysis"]
+    summary = {
+        "schema_version": 1,
+        "root_count": len(inventory["roots"]),
+        "entries_visited": inventory["entries_visited"],
+        "coverage_complete": inventory["complete"],
+        "skipped_or_limited_locations": len(inventory["issues"]),
+        "project_analysis_complete": analysis["project_analysis_complete"],
+        "duplicate_hash_issues": len(analysis["issues"]),
+        "totals": {kind: {key: inventory["summary"][kind][key]
+                          for key in ("count", "logical_bytes", "allocated_bytes_known")}
+                   for kind in sorted(core.KINDS)},
+        "full_result_saved": saved,
+        "execution_authorized": False,
+        "changes_made": False,
+    }
+    if "matches" in result:
+        summary["displayed_match_count"] = len(result["matches"])
+    return summary
 
 
 def reserve_output(path):
@@ -372,6 +453,7 @@ def main(argv=None):
         root.print_help(); return 0
     if args.route == "help":
         root.parse_args([*args.topic, "--help"]); return 0
+    summary_json = getattr(args, "summary_json", False)
     output = None
     output_written = False
     stage = 'output creation' if args.output else 'command execution'
@@ -380,10 +462,16 @@ def main(argv=None):
             output = reserve_output(args.output)
         stage = 'command execution'
         result = dispatch(args)
-        encoded = json.dumps({"ok": True, "result": result}, ensure_ascii=True, allow_nan=False)
         text = result.get("markdown") if isinstance(result, dict) else None
-        if args.json:
+        if args.json or output:
+            encoded = json.dumps({"ok": True, "result": result}, ensure_ascii=True, allow_nan=False)
+        if summary_json:
+            summary = compact_audit_summary(result, saved=bool(output))
+            display = json.dumps({"ok": True, "result": summary}, allow_nan=False)
+        elif args.json:
             display = encoded
+        elif args.route == "demo":
+            display = render_demo(result)
         elif args.route == "start" and args.guide:
             display = guide.render_start(result)
         elif 'review_prompt' in result:
@@ -402,7 +490,10 @@ def main(argv=None):
             display = core.human_report({"inventory": result["inventory"]})["markdown"]
             display += render_health(result["analysis"].get("health", []), result["inventory"]["roots"])
             if "matches" in result:
-                display += render_matches(getattr(args, "action", None), result["matches"], result["inventory"]["roots"])
+                display += render_matches(getattr(args, "action", None), result["matches"],
+                                          result["inventory"]["roots"], private=getattr(args, "private", False),
+                                          coverage_complete=(result["inventory"]["complete"]
+                                                             and not result["analysis"]["issues"]))
             if not result["analysis"].get("project_analysis_complete", True):
                 display += "\nProject evidence analysis is partial; review JSON limits.\n"
             if result["analysis"]["issues"]:
@@ -421,6 +512,8 @@ def main(argv=None):
     except (core.Refusal, OSError, ValueError, KeyError, TypeError, OverflowError) as error:
         code = "REFUSED" if isinstance(error, core.Refusal) else "ALREADY_EXISTS" if isinstance(error, FileExistsError) else 'PERMISSION_DENIED' if isinstance(error, PermissionError) else 'NOT_FOUND' if isinstance(error, FileNotFoundError) else "INVALID_OR_UNAVAILABLE"
         message = str(error) if isinstance(error, core.Refusal) else ('Permission denied during ' + stage + '. Check scoped host filesystem/sandbox access; do not automatically retry changes.' if isinstance(error, PermissionError) else 'Output or one-use operation record already exists; inspect its status before retrying.' if isinstance(error, FileExistsError) else 'Required filesystem object was not found during ' + stage + '.' if isinstance(error, FileNotFoundError) else 'Invalid request or unavailable filesystem during ' + stage + '. Inspect operation records before retrying changes.')
+        if summary_json and isinstance(error, core.Refusal):
+            message = "The command was refused. Review its scope and required permissions."
         detail = {'code': code, 'message': message, 'stage': stage}
         if isinstance(getattr(error, 'winerror', None), int):
             detail['winerror'] = error.winerror
@@ -428,7 +521,9 @@ def main(argv=None):
         if output and not output_written:
             with contextlib.suppress(OSError):
                 output.write(encoded + "\n"); output.flush()
-        print(encoded if args.json else "swipr: " + message, file=sys.stdout if args.json else sys.stderr)
+        machine_output = args.json or summary_json
+        print(encoded if machine_output else "swipr: " + message,
+              file=sys.stdout if machine_output else sys.stderr)
         return 2
     finally:
         if output:

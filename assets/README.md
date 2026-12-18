@@ -1,6 +1,6 @@
 # Artwork
 
-The README cover uses **Unbounded** for its headline and **Onest** for supporting
+The README uses `swipr-icon.svg`, a compact vector mark. The original cover uses **Unbounded** for its headline and **Onest** for supporting
 text, matching Hopilo's display and body typefaces.
 
 `readme-cover.svg` contains outlined vector text for consistent GitHub rendering.

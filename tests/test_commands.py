@@ -44,6 +44,27 @@ class Commands(Fixture):
         self.assertIn(core.VERSION, self.call("--version").stdout)
         self.assertEqual(before, set(self.base.rglob("*")))
 
+    def test_demo_scans_only_fixtures_and_cleans_up(self):
+        temporary_parent = self.base / "demo-temp"
+        temporary_parent.mkdir()
+        marker = self.root / "user-file-keep.txt"
+        marker.write_text("do not touch", encoding="utf-8")
+        with patch.dict(os.environ, {key: str(temporary_parent) for key in ("TMP", "TEMP", "TMPDIR")}):
+            demo = self.data("demo")
+            readable = self.call("demo").stdout
+        self.assertEqual(demo["files_found"], 4)
+        self.assertTrue(demo["sample_only"])
+        self.assertTrue(demo["coverage_complete"])
+        self.assertFalse(demo["user_files_scanned"])
+        self.assertFalse(demo["execution_authorized"])
+        self.assertEqual([(row["folder"], row["logical_bytes"]) for row in demo["directories"]],
+                         [("Downloads", 384 * 1024), ("Build output", 96 * 1024), ("Notes", 16 * 1024)])
+        self.assertNotIn(str(temporary_parent), json.dumps(demo))
+        self.assertIn("384 KiB", readable)
+        self.assertEqual(list(temporary_parent.iterdir()), [])
+        self.assertEqual(marker.read_text(encoding="utf-8"), "do not touch")
+        self.call("demo", "--root", self.root, success=False)
+
     def test_scan_saves_private_machine_result_and_readable_summary(self):
         output = self.base / "audit.json"
         response = self.call("scan", "quick", "--root", self.root, "--output", output)
@@ -56,6 +77,56 @@ class Commands(Fixture):
         self.assertFalse(self.state.exists())
         if os.name == "posix":
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
+    def test_compact_discovery_omits_paths_and_saves_full_inventory(self):
+        specimen = self.root / "private-fixture-filename.txt"
+        specimen.write_text("synthetic", encoding="utf-8")
+        output = self.base / "audit.json"
+        response = self.call("find", "large", "--root", self.root, "--summary-json",
+                             "--private", "--output", output)
+        self.assertNotIn(str(self.root), response.stdout)
+        self.assertNotIn(specimen.name, response.stdout)
+        summary = json.loads(response.stdout)["result"]
+        self.assertTrue(summary["full_result_saved"])
+        self.assertTrue(summary["coverage_complete"])
+        self.assertFalse(summary["execution_authorized"])
+        self.assertGreater(summary["displayed_match_count"], 0)
+        self.assertNotIn("inventory", summary)
+        paths = [item["path"] for item in json.loads(output.read_text())["result"]["inventory"]["entries"]]
+        self.assertIn(str(specimen), paths)
+        targeted = self.call("scan", "quick", "--root", self.root, "--summary-json")
+        self.assertFalse(json.loads(targeted.stdout)["result"]["full_result_saved"])
+        error = self.call("find", "large", "--summary-json", success=False)
+        self.assertEqual(json.loads(error.stdout)["error"]["code"], "REFUSED")
+
+    def test_compact_stdout_skips_unused_cleanup_proposal_and_guidance(self):
+        parser = cli.parser()
+        plain = parser.parse_args(["scan", "quick", "--root", str(self.root), "--summary-json"])
+        saved = parser.parse_args(["scan", "quick", "--root", str(self.root), "--summary-json",
+                                   "--output", str(self.base / "audit.json")])
+        with patch.object(cli.audit, "recommendations", wraps=cli.audit.recommendations) as proposals, \
+             patch.object(cli.guide, "next_steps", wraps=cli.guide.next_steps) as guidance:
+            compact = cli.dispatch(plain)
+            proposals.assert_not_called()
+            guidance.assert_not_called()
+            self.assertNotIn("proposal", compact)
+            self.assertNotIn("guidance", compact)
+            full = cli.dispatch(saved)
+            proposals.assert_called_once()
+            guidance.assert_called_once()
+        self.assertIn("proposal", full)
+        self.assertIn("guidance", full)
+        self.assertEqual(cli.compact_audit_summary(compact), cli.compact_audit_summary(full))
+
+    def test_duplicate_preview_uses_group_numbers_not_content_fingerprints(self):
+        digest = "a" * 64
+        reference = "b" * 24
+        other = "c" * 24
+        result = cli.render_matches("duplicates", [{"sha256": digest, "reference_candidate_id": reference,
+                                                   "candidate_ids": [reference, other]}], [str(self.root)])
+        self.assertIn(f"| 1 | 2 | {reference} | {other} |", result)
+        self.assertNotIn(digest[:16], result)
+        self.assertIn("PROTECTED", result)
 
     def test_guide_never_inspects_folders_or_assumes_scope(self):
         before = set(self.base.rglob("*"))
@@ -75,16 +146,33 @@ class Commands(Fixture):
         self.assertEqual(before, set(self.base.rglob("*")))
 
     def test_find_renders_readable_matches_without_absolute_paths(self):
+        distinctive = self.root / "fixture-private-name"
+        distinctive.mkdir()
+        (distinctive / "fixture-private-file.txt").write_text("test", encoding="utf-8")
         large = self.call("find", "large", "--root", self.root, "--min-bytes", "0").stdout
         self.assertIn("| ID | Logical bytes | Modified (UTC) | Classification | Location |", large)
-        self.assertIn("root 1/", large)
+        self.assertNotIn(distinctive.name, large)
+        self.assertNotIn("fixture-private-file", large)
+        named = self.call("find", "large", "--root", self.root, "--private").stdout
+        self.assertIn(distinctive.name, named)
+        self.assertIn("fixture-private-file", named)
+        self.assertNotIn(str(self.root), named)
         self.assertNotIn(str(self.root), large)
         self.assertNotIn('"identity"', large)
         directories = self.call("find", "directories", "--root", self.root).stdout
         self.assertIn("| Directory | Files | Logical bytes | Coverage |", directories)
         self.assertNotIn(str(self.root), directories)
+        self.assertNotIn(distinctive.name, directories)
+        named_dirs = self.call("find", "directories", "--root", self.root, "--private").stdout
+        self.assertIn(distinctive.name, named_dirs)
         empty = self.call("find", "large", "--root", self.root, "--min-bytes", str(2**60)).stdout
         self.assertIn("Matches: none within the recorded scope.", empty)
+
+    def test_empty_find_reports_partial_coverage_when_scan_hits_a_limit(self):
+        result = self.call("find", "large", "--root", self.root, "--min-bytes", str(2**60),
+                           "--max-entries", "1").stdout
+        self.assertIn("Matches: none found in the results checked. Coverage is partial.", result)
+        self.assertNotIn("Matches: none within the recorded scope.", result)
 
     def test_explain_uses_saved_evidence_without_touching_changed_files(self):
         file, scanned = self.save_audit()
@@ -167,6 +255,18 @@ class Commands(Fixture):
         result = self.data("find", "duplicates", "--root", self.root, "--allow-content-read")
         self.assertEqual(len(result["matches"]), 1)
         self.assertFalse(result["matches"][0]["automatic_removal"])
+
+    @unittest.skipUnless(os.name == "posix", "Safe content handles are POSIX-only")
+    def test_duplicate_matches_respect_top_and_bound_terminal_preview(self):
+        for index in range(8):
+            (self.root / f"copy-{index}.bin").write_bytes(b"saw a duplicate")
+        for name in ("other-a.bin", "other-b.bin"):
+            (self.root / name).write_bytes(b"another duplicate group")
+        args = ("find", "duplicates", "--root", self.root, "--allow-content-read", "--top", "1")
+        result = self.data(*args)
+        self.assertEqual(len(result["matches"]), 1)
+        self.assertEqual(len(result["analysis"]["duplicates"]), 2)
+        self.assertIn("+2 more", self.call(*args[:-2]).stdout)
 
     def test_native_commands_refuse_without_scope_permission(self):
         for name in ("apps", "storage", "docker"):

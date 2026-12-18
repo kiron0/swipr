@@ -12,9 +12,23 @@ metadata:
 
 Audit storage. Explain findings. Review every change.
 
-## Commands and first use
+## Start here
 
-For `start`, `help`, `doctor`, `scan`, `find`, `explain`, `inspect`, `plan`, `clean`, `verify`,
+| User goal | Start with |
+| --- | --- |
+| General disk cleanup or “free up space” | `start` for the bounded current-user audit and review |
+| Learn what would run without scanning | `start --guide` or `help` |
+| Try a real scan using only generated sample files | `demo` |
+| Check one folder | `scan quick --root PATH` |
+| Find large files without approving cleanup | `find large --root PATH` |
+| Inspect already recorded evidence | `explain --input AUDIT_JSON --candidate ID` |
+| Review or run an exact removal | [Removal workflow](references/workflow.md); never jump from discovery to execution |
+
+Use `--summary-json` on targeted scans or find commands when an agent only needs coverage and counts. It omits filesystem names and paths. Use `--output` for a separate private inventory if planning or exact evidence is needed; the compact result cannot authorize or drive deletion.
+
+## Run the selected command
+
+For `start`, `demo`, `help`, `doctor`, `scan`, `find`, `explain`, `inspect`, `plan`, `clean`, `verify`,
 `report`, `history`, `profile`, or `catalog`, read [COMMANDS.md](COMMANDS.md).
 Run the documented command using the installed `scripts/swipr.py` adapter and an
 argument array. It delegates to the same guarded helpers below. Never construct
@@ -34,6 +48,8 @@ other user profiles, network/cloud folders and protected metadata need their own
 scope review. If the default local profile is unavailable or excluded, ask one
 scope question. `start --guide` and `help` only explain; they never scan.
 Other scan/find modes still require roots or an explicit scope policy.
+Run `demo` only when the user wants to try sample data. It creates and discards
+its own temporary fixtures; it never scans existing user folders or prepares removal.
 
 Use a unique private temporary result file for the requested workflow so analysis
 and planning reuse the same inventory. Such session artifacts are part of the
@@ -89,9 +105,8 @@ using real IDs/digests from that result. Never invent IDs or auto-chain approval
 
 ## Keep messages factual and brief
 
-Resolve this invocation from its selected installed directory. `doctor` reports the
-active runtime version and directory; do not mix an older global skill with newer
-project-local helpers. A disk-space query denial does not prove file traversal is
+Use the selected installed directory. `doctor` reports the active runtime version
+and directory; do not mix global and project-local helpers. A disk-space query denial does not prove file traversal is
 denied. Report the failed stage and continue permitted read-only work; never blame
 a relative path from a generic error. Host sandbox access differs from administrator
 elevation: request only necessary scoped access if traversal is actually blocked.
@@ -110,7 +125,7 @@ Do not retry a cleanup under broader permissions without the applicable approval
   and the next safe step. Do not claim nothing changed unless the result proves it.
   Keep private paths and approval notes out of shareable messages.
 
-## Start with scope and capability
+## Scope and tool access
 
 1. Apply explicit scope/preferences first; otherwise use `start` for the current
    local user profile. A cleanup request permits the bounded metadata audit and

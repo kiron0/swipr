@@ -20,6 +20,7 @@ For exact terminal commands, run the adapter from a cloned repository:
 
 ```sh
 python scripts/swipr.py --help
+python scripts/swipr.py demo
 python scripts/swipr.py doctor
 python scripts/swipr.py scan quick --root "/path/to/folder" --output audit.json
 ```
@@ -34,6 +35,7 @@ There is no separate `swipr` executable or npm package to install.
 | Command | Subcommands | Purpose |
 |---|---|---|
 | `help` | Any command path | Show help without scanning |
+| `demo` | `--json` | Run the audit on disposable sample files; never scan user folders |
 | `start` | `--goal full/quick/developer/emergency/health/large/duplicates`, `--guide` | One-pass scan and review choices; `--guide` only explains |
 | `doctor` | — | Check capabilities, disk space and tools |
 | `scan` | `full`, `quick`, `deep`, `developer`, `emergency`, `targeted`, `health`, `safe-cleanup`, `custom` | Scoped read-only audit |
@@ -186,6 +188,22 @@ Shared scan/find options:
 | `--json` | Machine-readable result on stdout |
 | `--output FILE` | Save a new private JSON result; never overwrite |
 
+## Compact output for agents
+
+Use `--summary-json` with `find` or a targeted `scan` (not `scan full`) for an
+allowlisted JSON summary of coverage, counts, storage totals, and whether results
+were saved. It omits roots, paths, filenames, candidate IDs, and raw hashes.
+
+```sh
+python scripts/swipr.py scan quick --root "/path/to/folder" --summary-json --output audit.json
+```
+
+The compact response is printed to stdout without building a cleanup proposal. If
+`--output` is supplied, Swipr generates the full result as well and
+saves a full private inventory for local inspection and planning. Do not share
+that file as a redacted report. `--summary-json` and `--json` are alternatives.
+Use the normal full review flow for removal.
+
 ## Find large files, directories and duplicates
 
 ```sh
@@ -196,10 +214,16 @@ python scripts/swipr.py find duplicates --root "/path/to/Downloads" --allow-cont
 ```
 
 `find large` filters the full bounded inventory before ranking. Its age/size/type
-filters are discovery tools, not deletion criteria. Terminal matches include local
-paths; use a redacted report for sharing. Duplicate hashing reads content only after
-approval, is bounded, and is unavailable on Windows in the current backend.
-Duplicate groups are never automatically removed.
+filters are discovery tools, not deletion criteria. Terminal matches hide local names by
+default. Use `--private` with `find large` or `find directories` to show relative paths
+when inspecting results privately. Machine JSON and saved inventories still contain local
+paths; do not share them as redacted reports.
+
+Duplicate hashing reads content only after approval, is bounded, and is unavailable on
+Windows in the current backend. `--top` limits the duplicate groups in the matches view;
+the terminal identifies groups by number, not by content hash. The full results and
+hashes remain in `analysis.duplicates` in the private JSON. Duplicate groups are never
+automatically removed.
 
 ## Native and protected inspection
 

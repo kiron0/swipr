@@ -1,6 +1,7 @@
 """Read-only advanced storage analysis and capability-aware skill modes."""
 from collections import defaultdict
 from pathlib import Path
+import heapq
 import math
 import os
 import re
@@ -228,11 +229,13 @@ def recommendations(request):
             "changes_made": False, "warning": "Recommendation is not execution authority; native actions require their own exact, reviewed scope"}
 
 
-def sort_entries(entries, sort_by="size"):
+def sort_entries(entries, sort_by="size", limit=None):
     keys = {"size": lambda e: -e["logical_bytes"], "oldest": lambda e: e["identity"]["mtime_ns"],
             "location": lambda e: e["path"], "type": lambda e: Path(e["path"]).suffix.lower(),
             "application": lambda e: e["application"], "recoverability": lambda e: (e["classification"] != "SAFE-CANDIDATE", e["recovery"])}
     core.require(sort_by in keys, "Unsupported sort order")
+    if limit is not None:
+        return heapq.nsmallest(limit, entries, key=keys[sort_by])
     return sorted(entries, key=keys[sort_by])
 
 
@@ -262,7 +265,7 @@ def enrich_analysis(inventory, request):
             health.append({"root": disk["root"], "storage_pressure": "unknown"})
     now_ns = time.time_ns()
     top = core._bounded_int(request.get("top"), 20, 1, 100, "Invalid top limit")
-    return {"ranked_files": sort_entries(entries, sort_by)[:top],
+    return {"ranked_files": sort_entries(entries, sort_by, top),
             "directories": directories[:100], "project_artifacts": projects, "health": health,
             "project_analysis_complete": inspected == len(entries),
             "temporary_candidates": [{"candidate_id": e["id"], "age_seconds": max(0, (now_ns - e["identity"]["mtime_ns"]) / 10**9),
@@ -361,7 +364,7 @@ def resolve_scope(request):
     return scan_request, restrictions
 
 
-def audit(request):
+def audit(request, *, include_proposal=True):
     mode = request.get("mode", "quick")
     core.require(mode in MODES, "Unknown audit mode")
     if mode == "compare":
@@ -376,10 +379,12 @@ def audit(request):
         analysis_request.update(duplicates=True, content_read_approved=request.get("content_read_approved", False),
                                 max_hash_bytes=min(req_hash, restrictions.get("max_hash_bytes", 4 * 1024**3)))
     analysis = core.analyze(analysis_request)
-    return {"schema_version": 1, "mode": mode, "inventory": inventory, "analysis": analysis,
-            "proposal": recommendations({"inventory": inventory, "project_artifacts": analysis["project_artifacts"],
-                                         "project_analysis_complete": analysis["project_analysis_complete"]}), "changes_made": False,
-            "execution_authorized": False,
-            "restrictions": {"preserve_offline": restrictions.get("preserve_offline", False),
-                             "never_permanently_delete": restrictions.get("never_permanently_delete", False)},
-            "next": "Review the exact proposal; this audit grants no execution permission"}
+    result = {"schema_version": 1, "mode": mode, "inventory": inventory, "analysis": analysis,
+              "changes_made": False, "execution_authorized": False,
+              "restrictions": {"preserve_offline": restrictions.get("preserve_offline", False),
+                               "never_permanently_delete": restrictions.get("never_permanently_delete", False)},
+              "next": "Review the exact proposal; this audit grants no execution permission"}
+    if include_proposal:
+        result["proposal"] = recommendations({"inventory": inventory, "project_artifacts": analysis["project_artifacts"],
+                                              "project_analysis_complete": analysis["project_analysis_complete"]})
+    return result
